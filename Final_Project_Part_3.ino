@@ -44,7 +44,9 @@ unsigned char timer_running = 0;
 volatile int state = 0;
 volatile int state1 = 0;
 int laststate = -1;
-
+//millis() Global Variables
+const unsigned long ADCIntervalsMs = 60000UL;
+unsigned long lastADCreading = 0;
 
 void setup_timer_regs();
 void adc_init();
@@ -54,7 +56,7 @@ void U0putchar(unsigned char U0pdata);
 void U0println(const char* message);
 void my_delay(unsigned int milliseconds);
 volatile unsigned int *myOCR1A = (unsigned int *)0x88;
-unsigned char secondsUntilReading = 0;
+
 
 void setup() {
   // Set Timer1 to normal mode and leave it stopped.
@@ -78,7 +80,7 @@ void setup() {
 }
 
 void loop() {
-    // read the water sensor value by calling adc_read() and check the threshold to display the message accordingly
+    // read the light sensor value by calling adc_read() and check the threshold to display the message accordingly
   
     state = state1;
    if(state == 0)
@@ -104,40 +106,34 @@ void loop() {
       *port_h &=~(0x01 <<4);
       *port_h |= (0x01 <<3); U0println("Blue Light");
         break;
-      //IDLE/On
+      //IDLE/On Button State
       case 1:
       *port_h &=~(0x01 <<6);
       *port_h |= (0x01 <<5); U0println("Yellow Light");
       *port_h &=~(0x01 <<4);
       *port_h &=~(0x01 <<3);
-        *myTCCR1B = 0;             // Stop Timer1 while configuring it.
-        *myTCNT1 = 0;
-        *myOCR1A = 15624;          // One match per second at 16 MHz with /1024.
-        *myTIFR1 = (1 << 1);       // Clear any old compare-match flag.
-        secondsUntilReading = 0;   // Take the first reading immediately.
-        *myTCCR1B = 0x0D;          // CTC mode, /1024 prescaler.
-        timer_running = 1;
+      lastADCreading = millis() - ADCIntervalsMs;
               break;
             
           }
           laststate = state;
         }
-        // OFF Button pin 10
+        // OFF Button pin 10 State
         if (state == 1 && (*pin_b & 0x10) == 0) {
           *myTCCR1B &= 0xF8;  // Stop Timer1 by clearing its clock-select bits.
           timer_running = 0;
           state1 = 0;
           return;             // End this pass through loop().
         }
+  
   if (state == 1) {
-    if (*myTIFR1 & (1 << 1)) {
-      *myTIFR1 = (1 << 1);  // Clear the compare-match flag.
-      if (secondsUntilReading > 0) {
-        --secondsUntilReading;
-      }
-    }
+    unsigned long currentMs = millis();
 
-    if (secondsUntilReading == 0) {
+
+
+    if (currentMs - lastADCreading >= ADCIntervalsMs) {
+      lastADCreading = currentMs;
+
       unsigned int reading = adc_read(0);
 
       if (reading >= 1000) {
@@ -151,7 +147,7 @@ void loop() {
       }
       U0putchar((reading % 10) + '0');
       U0println("");
-      secondsUntilReading = 30;
+      
     }
   }
  if (state == 3)
