@@ -3,6 +3,9 @@
 //Spencer Ropp
 #define TBE 0x20
 #include <LiquidCrystal.h>
+#include <Stepper.h>
+#include <RTClib.h>
+
 
 // UART Pointers
 volatile unsigned char *myUCSR0A  = (unsigned char *)0x00C0;
@@ -46,11 +49,19 @@ volatile int state = 0;
 volatile int state1 = 0;
 int laststate = -1;
 //millis() Global Variables
-const unsigned long ADCIntervalsMs = 60000UL;
+const unsigned long ADCIntervalsMs = 10000UL;
 unsigned long lastADCreading = 0;
 // LCD pins <--> Arduino pins
 const int RS = 12, EN = 11, D4 = 5, D5 = 4, D6 = 3, D7 = 2;
 LiquidCrystal lcd(RS, EN, D4, D5, D6, D7);
+//Motor Initialization
+const int stepsPerRevolution = 2048;
+Stepper motor(stepsPerRevolution, 52, 48, 50, 46);
+int currentposition = 0;
+//RTC Initialization
+RTC_DS3231 rtc;
+char daysOfTheWeek[7][12] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+
 
 void setup_timer_regs();
 void adc_init();
@@ -82,9 +93,22 @@ void setup() {
   // setup the ADC
   adc_init();
   lcd.begin(16, 2);
+  //motor setup
+  motor.setSpeed(5);  // RPM
+  //RTC
+  rtc.begin();
+  //Adjusting Our Time Zone
+  //rtc.adjust(DateTime(2026, 12, 10, 15, 17, 0));
+  //The time will be off by about a minute
 }
 
 void loop() {
+    //RTC
+    DateTime now = rtc.now();
+    String time = String(now.hour()) + ":" + String(now.minute()) + ":" + String(now.second());
+    String date = String(now.month()) + "/" + String(now.day()) + "/" + String(now.year());
+    String timestamp = date + " " + time;
+
     // read the light sensor value by calling adc_read() and check the threshold to display the message accordingly
   
     state = state1;
@@ -106,6 +130,7 @@ void loop() {
     switch (state){
       //OFF
       case 0:
+      U0println("OFF State");
       *port_h &=~(0x01 <<6); //Red
       *port_h &=~(0x01 <<5); //Yellow
       *port_h &=~(0x01 <<4); //Green
@@ -114,24 +139,60 @@ void loop() {
         break;
       //IDLE/On Button State
       case 1:
+      U0println("IDLE State");
       *port_h &=~(0x01 <<6); //Red
       *port_h |= (0x01 <<5); U0println("Yellow Light");
       *port_h &=~ (0x01 <<4); //Green
       *port_h &=~(0x01 <<3); //Blue
       lastADCreading = millis() - ADCIntervalsMs;
               break;
+      //ON State
+      case 2:
+      U0println("ON State");
+      *port_h &=~(0x01 <<6); //Red
+      *port_h &=~ (0x01 <<5); //Yellow
+      *port_h |= (0x01 <<4); U0println("Green Light");
+      *port_h &=~(0x01 <<3); //Blue
+      lastADCreading = millis() - ADCIntervalsMs;
+      lcd.setCursor(12, 1);
+      lcd.print("    ");
+      lcd.setCursor(12, 1);
+      lcd.print("ON");
+      Motor(512);
+      my_delay(5000);
+      Motor(0);
+      my_delay(10000);
+      state1 = 1;
+
+            break;
+        
+        case 3:
+      U0println("ERROR State");
+      *port_h |=(0x01 <<6); U0println("Red Light");
+      *port_h &=~ (0x01 <<5); //Yellow
+      *port_h &=~ (0x01 <<4); //Yellow
+      *port_h &=~(0x01 <<3); //Blue
+      lastADCreading = millis() - ADCIntervalsMs;
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Error Press");
+      lcd.setCursor(0, 1);
+      lcd.print("Restart Button");
+      U0println("An Error has occured. Please Fix sensor and press restart button.");
+
+              break;
             
           }
           laststate = state;
         }
         // OFF Button pin 10 State
-        if (state == 1 && (*pin_b & 0x10) == 0) {
+        if ((state == 1||state ==2) && (*pin_b & 0x10) == 0) {
           *myTCCR1B &= 0xF8;  // Stop Timer1 by clearing its clock-select bits.
           timer_running = 0;
           state1 = 0;
           return;             // End this pass through loop().
         }
-  
+  //ADC IDLE READING LOGIC
   if (state == 1) {
     unsigned long currentMs = millis();
 
@@ -142,23 +203,38 @@ void loop() {
       lcd.clear();
 
       unsigned int reading = adc_read(0);
+      lcd.setCursor(0, 0);
+      lcd.print("Sensor Val:");
+      
+      lcd.setCursor(12, 0);
+      lcd.print(reading);
+
+      lcd.setCursor(0, 1);
+      lcd.print(time);
+
+      lcd.setCursor(12, 1);
+      lcd.print("Idle");
+
 
       if (reading >= 1000) {
         U0putchar((reading / 1000) + '0');
-        lcd.print((reading / 1000) + '0');
+        
       }
       if (reading >= 100) {
         U0putchar(((reading / 100) % 10) + '0');
-        lcd.print((reading / 100) % 10);
+        
       }
       if (reading >= 10) {
         U0putchar(((reading / 10) % 10) + '0');
-        lcd.print(((reading / 10) % 10) + '0');
+        
       }
       U0putchar((reading % 10) + '0');
-      lcd.print((reading % 10) + '0');
-      U0println("");
-      
+      U0putchar(' ');
+      U0println(timestamp.c_str());
+
+      if (reading >= 990){state1 = 2;}
+      if (reading == 0 || reading == 1023) {state1 = 3;}
+    
     }
   }
  if (state == 3)
@@ -166,7 +242,7 @@ void loop() {
     //Reset Button Pin 40
     if((*pin_g & 0x02)==0) {
       my_delay(100);
-      U0println("Reset Button");
+      U0println("Reset Button Pressed");
       while((*pin_g & 0x02)==0){
         my_delay(50);
       }
@@ -181,7 +257,7 @@ void loop() {
     //On button pin 39
     if (state == 0 && (*pin_g & 0x04) == 0) {
       my_delay(100);
-      U0println("On button");
+      U0println("On button Pressed");
       while((*pin_g & 0x04)==0){
         my_delay(50);
       }
@@ -209,9 +285,8 @@ void adc_init() //write your code after each commented line and follow the instr
  // clear bit 3 to 0 to disable the ADC interrupt 
   *my_ADCSRA &=~(1 << 3); 
  // clear bit 0-2 to 0 to set prescaler selection to slow reading
-  *my_ADCSRA &=~(1 << 2); 
-  *my_ADCSRA &=~(1 << 1);
-  *my_ADCSRA &=~(1 << 0);
+  // Set ADPS2:0 to 111 for a 128× divider: 16 MHz / 128 = 125 kHz.
+  *my_ADCSRA |= (1 << 2) | (1 << 1) | (1 << 0);
   // setup the B register
   // clear bit 3 to 0 to reset the channel and gain bits
   *my_ADCSRB &=~(1 << 3); 
@@ -284,7 +359,7 @@ void U0println(const char* message)
   U0putchar('\r');
   U0putchar('\n');
 }
-
+//Delay
 void my_delay(unsigned int milliseconds)
 {
   // At 16 MHz with a /8 prescaler, 2,000 ticks take 1 ms.
@@ -303,4 +378,10 @@ void my_delay(unsigned int milliseconds)
     *myTIFR3 = 1;
     --milliseconds;
   }
+}
+//Motor
+void Motor(int targetposition){
+  int steps = targetposition - currentposition;
+  motor.step(steps);
+  currentposition = targetposition;
 }
