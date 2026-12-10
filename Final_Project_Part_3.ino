@@ -2,6 +2,7 @@
 //Garrison Luevano
 //Spencer Ropp
 #define TBE 0x20
+#include <LiquidCrystal.h>
 
 // UART Pointers
 volatile unsigned char *myUCSR0A  = (unsigned char *)0x00C0;
@@ -105,18 +106,18 @@ void loop() {
     switch (state){
       //OFF
       case 0:
-      *port_h &=~(0x01 <<6);
-      *port_h &=~(0x01 <<5); 
-      *port_h &=~(0x01 <<4);
+      *port_h &=~(0x01 <<6); //Red
+      *port_h &=~(0x01 <<5); //Yellow
+      *port_h &=~(0x01 <<4); //Green
       *port_h |= (0x01 <<3); U0println("Blue Light");
       lcd.clear();
         break;
       //IDLE/On Button State
       case 1:
-      *port_h &=~(0x01 <<6);
+      *port_h &=~(0x01 <<6); //Red
       *port_h |= (0x01 <<5); U0println("Yellow Light");
-      *port_h &=~(0x01 <<4);
-      *port_h &=~(0x01 <<3);
+      *port_h &=~ (0x01 <<4); //Green
+      *port_h &=~(0x01 <<3); //Blue
       lastADCreading = millis() - ADCIntervalsMs;
               break;
             
