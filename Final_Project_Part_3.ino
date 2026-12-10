@@ -105,6 +105,10 @@ void setup() {
 void loop() {
     //RTC
     DateTime now = rtc.now();
+    String secondsText = String(now.second());
+    if (secondsText.length() == 1) {
+      secondsText = String("0") + secondsText;
+    }
     String time = String(now.hour()) + ":" + String(now.minute()) + ":" + String(now.second());
     String date = String(now.month()) + "/" + String(now.day()) + "/" + String(now.year());
     String timestamp = date + " " + time;
@@ -134,14 +138,15 @@ void loop() {
       *port_h &=~(0x01 <<6); //Red
       *port_h &=~(0x01 <<5); //Yellow
       *port_h &=~(0x01 <<4); //Green
-      *port_h |= (0x01 <<3); U0println("Blue Light");
+      *port_h |= (0x01 <<3); //U0println("Blue Light");
       lcd.clear();
         break;
       //IDLE/On Button State
       case 1:
       U0println("IDLE State");
+      U0println("Sensor Values:");
       *port_h &=~(0x01 <<6); //Red
-      *port_h |= (0x01 <<5); U0println("Yellow Light");
+      *port_h |= (0x01 <<5); //U0println("Yellow Light");
       *port_h &=~ (0x01 <<4); //Green
       *port_h &=~(0x01 <<3); //Blue
       lastADCreading = millis() - ADCIntervalsMs;
@@ -151,7 +156,7 @@ void loop() {
       U0println("ON State");
       *port_h &=~(0x01 <<6); //Red
       *port_h &=~ (0x01 <<5); //Yellow
-      *port_h |= (0x01 <<4); U0println("Green Light");
+      *port_h |= (0x01 <<4); //U0println("Green Light");
       *port_h &=~(0x01 <<3); //Blue
       lastADCreading = millis() - ADCIntervalsMs;
       lcd.setCursor(12, 1);
@@ -168,30 +173,25 @@ void loop() {
         
         case 3:
       U0println("ERROR State");
-      *port_h |=(0x01 <<6); U0println("Red Light");
+      *port_h |=(0x01 <<6); //U0println("Red Light");
       *port_h &=~ (0x01 <<5); //Yellow
       *port_h &=~ (0x01 <<4); //Yellow
       *port_h &=~(0x01 <<3); //Blue
       lastADCreading = millis() - ADCIntervalsMs;
       lcd.clear();
       lcd.setCursor(0, 0);
-      lcd.print("Error Press");
+      lcd.print("Error; Press");
       lcd.setCursor(0, 1);
       lcd.print("Restart Button");
-      U0println("An Error has occured. Please Fix sensor and press restart button.");
+      String ERRORtimemessage = String("An Error has occured At ") + timestamp + " Please Fix the sensor and press the restart button. ";
+      U0println(ERRORtimemessage.c_str());
 
               break;
             
           }
           laststate = state;
         }
-        // OFF Button pin 10 State
-        if ((state == 1||state ==2) && (*pin_b & 0x10) == 0) {
-          *myTCCR1B &= 0xF8;  // Stop Timer1 by clearing its clock-select bits.
-          timer_running = 0;
-          state1 = 0;
-          return;             // End this pass through loop().
-        }
+        
   //ADC IDLE READING LOGIC
   if (state == 1) {
     unsigned long currentMs = millis();
@@ -237,33 +237,42 @@ void loop() {
     
     }
   }
+  //RESET Button Logic
  if (state == 3)
   {
-    //Reset Button Pin 40
+    //Reset Button Logic Pin 40
     if((*pin_g & 0x02)==0) {
       my_delay(100);
-      U0println("Reset Button Pressed");
+      String ERRORmessage = String("Reset button Pressed ") + "At " + timestamp;
+      U0println(ERRORmessage.c_str());
       while((*pin_g & 0x02)==0){
         my_delay(50);
       }
       state1 = 1;
-      U0putchar('0' + state);
-      U0println("");
     }
     
     }
 
 
-    //On button pin 39
+    //On button Logic pin 39 
     if (state == 0 && (*pin_g & 0x04) == 0) {
       my_delay(100);
-      U0println("On button Pressed");
+      String Onmessage = String("On/IDLE button Pressed ") + "At " + timestamp;
+      U0println(Onmessage.c_str());
       while((*pin_g & 0x04)==0){
         my_delay(50);
       }
       state1 = 1;
     }
-    
+    // OFF Button Logic pin 10 State
+        if ((state == 1||state ==2) && (*pin_b & 0x10) == 0) {
+          String OFFmessage = String("OFF button Pressed ") + "At " + timestamp;
+          U0println(OFFmessage.c_str());
+          *myTCCR1B &= 0xF8;  // Stop Timer1 by clearing its clock-select bits.
+          timer_running = 0;
+          state1 = 0;
+          return;             // End this pass through loop().
+        }
   
 }
 void setup_timer_regs()
