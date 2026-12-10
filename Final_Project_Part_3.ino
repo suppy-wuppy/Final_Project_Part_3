@@ -47,6 +47,9 @@ int laststate = -1;
 //millis() Global Variables
 const unsigned long ADCIntervalsMs = 60000UL;
 unsigned long lastADCreading = 0;
+// LCD pins <--> Arduino pins
+const int RS = 12, EN = 11, D4 = 5, D5 = 4, D6 = 3, D7 = 2;
+LiquidCrystal lcd(RS, EN, D4, D5, D6, D7);
 
 void setup_timer_regs();
 void adc_init();
@@ -77,6 +80,7 @@ void setup() {
   *port_g &=~ (0x01 << 1);
   // setup the ADC
   adc_init();
+  lcd.begin(16, 2);
 }
 
 void loop() {
@@ -105,6 +109,7 @@ void loop() {
       *port_h &=~(0x01 <<5); 
       *port_h &=~(0x01 <<4);
       *port_h |= (0x01 <<3); U0println("Blue Light");
+      lcd.clear();
         break;
       //IDLE/On Button State
       case 1:
@@ -133,19 +138,24 @@ void loop() {
 
     if (currentMs - lastADCreading >= ADCIntervalsMs) {
       lastADCreading = currentMs;
+      lcd.clear();
 
       unsigned int reading = adc_read(0);
 
       if (reading >= 1000) {
         U0putchar((reading / 1000) + '0');
+        lcd.print((reading / 1000) + '0');
       }
       if (reading >= 100) {
         U0putchar(((reading / 100) % 10) + '0');
+        lcd.print((reading / 100) % 10);
       }
       if (reading >= 10) {
         U0putchar(((reading / 10) % 10) + '0');
+        lcd.print(((reading / 10) % 10) + '0');
       }
       U0putchar((reading % 10) + '0');
+      lcd.print((reading % 10) + '0');
       U0println("");
       
     }
