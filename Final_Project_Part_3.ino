@@ -49,7 +49,7 @@ volatile int state = 0;
 volatile int state1 = 0;
 int laststate = -1;
 //millis() Global Variables
-const unsigned long ADCIntervalsMs = 10000UL;
+const unsigned long ADCIntervalsMs = 60000UL;
 unsigned long lastADCreading = 0;
 // LCD pins <--> Arduino pins
 const int RS = 12, EN = 11, D4 = 5, D5 = 4, D6 = 3, D7 = 2;
@@ -57,7 +57,19 @@ LiquidCrystal lcd(RS, EN, D4, D5, D6, D7);
 //Motor Initialization
 const int stepsPerRevolution = 2048;
 Stepper motor(stepsPerRevolution, 52, 48, 50, 46);
+// The physical shaft position at startup is the zero reference.
 int currentposition = 0;
+//Motor Logic
+// Last completed position: -1 = startup reference, 0 = closed, 1 = open
+volatile int motorstate = -1;
+// Requested destination can change after an interrupted move.
+int requestedMotorState = 0;
+const int closedPosition = -512;
+const int openPosition = 512;
+unsigned long lastMotorStepMs = 0;
+const unsigned long motorStepIntervalMs = 6;
+
+
 //RTC Initialization
 RTC_DS3231 rtc;
 char daysOfTheWeek[7][12] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
@@ -116,6 +128,15 @@ void loop() {
     // read the light sensor value by calling adc_read() and check the threshold to display the message accordingly
   
     state = state1;
+    // Check OFF before the switch can issue another motor step.
+    if ((state == 1 || state == 2) && (*pin_b & 0x10) == 0) {
+      String OFFmessage = String("OFF button Pressed ") + "At " + timestamp;
+      U0println(OFFmessage.c_str());
+      *myTCCR1B &= 0xF8;
+      timer_running = 0;
+      state1 = 0;
+      return;
+    }
    if(state == 0)
     {
       // set the current ticks to the max value
@@ -129,69 +150,104 @@ void loop() {
         timer_running = 0;
       }
     }
-  
-  if (state != laststate) {
-    switch (state){
-      //OFF
-      case 0:
-      U0println("OFF State");
-      *port_h &=~(0x01 <<6); //Red
-      *port_h &=~(0x01 <<5); //Yellow
-      *port_h &=~(0x01 <<4); //Green
-      *port_h |= (0x01 <<3); //U0println("Blue Light");
-      lcd.clear();
-        break;
-      //IDLE/On Button State
-      case 1:
-      U0println("IDLE State");
-      U0println("Sensor Values:");
-      *port_h &=~(0x01 <<6); //Red
-      *port_h |= (0x01 <<5); //U0println("Yellow Light");
-      *port_h &=~ (0x01 <<4); //Green
-      *port_h &=~(0x01 <<3); //Blue
-      lastADCreading = millis() - ADCIntervalsMs;
-              break;
-      //ON State
-      case 2:
-      U0println("ON State");
-      *port_h &=~(0x01 <<6); //Red
-      *port_h &=~ (0x01 <<5); //Yellow
-      *port_h |= (0x01 <<4); //U0println("Green Light");
-      *port_h &=~(0x01 <<3); //Blue
-      lastADCreading = millis() - ADCIntervalsMs;
-      lcd.setCursor(12, 1);
-      lcd.print("    ");
-      lcd.setCursor(12, 1);
-      lcd.print("ON");
-      Motor(512);
-      my_delay(5000);
-      Motor(0);
-      my_delay(10000);
-      state1 = 1;
 
-            break;
-        
-        case 3:
-      U0println("ERROR State");
-      *port_h |=(0x01 <<6); //U0println("Red Light");
-      *port_h &=~ (0x01 <<5); //Yellow
-      *port_h &=~ (0x01 <<4); //Yellow
-      *port_h &=~(0x01 <<3); //Blue
-      lastADCreading = millis() - ADCIntervalsMs;
-      lcd.clear();
-      lcd.setCursor(0, 0);
-      lcd.print("Error; Press");
-      lcd.setCursor(0, 1);
-      lcd.print("Restart Button");
-      String ERRORtimemessage = String("An Error has occured At ") + timestamp + " Please Fix the sensor and press the restart button. ";
-      U0println(ERRORtimemessage.c_str());
+  switch (state) {
+    case 0:
+      if (state != laststate) {
+        U0println("OFF State");
+        *port_h &= ~(0x01 << 6); // Red
+        *port_h &= ~(0x01 << 5); // Yellow
+        *port_h &= ~(0x01 << 4); // Green
+        *port_h |=  (0x01 << 3); // Blue
+        lcd.clear();
+      }
+      break;
 
-              break;
-            
+    case 1:
+      if (state != laststate) {
+        U0println("IDLE State");
+        U0println("Sensor Values:");
+        *port_h &= ~(0x01 << 6); // Red
+        *port_h |=  (0x01 << 5); // Yellow
+        *port_h &= ~(0x01 << 4); // Green
+        *port_h &= ~(0x01 << 3); // Blue
+        lastADCreading = millis() - ADCIntervalsMs;
+      }
+      break;
+
+    case 2: {
+      if (state != laststate) {
+        U0println("ON State");
+        *port_h &= ~(0x01 << 6); // Red
+        *port_h &= ~(0x01 << 5); // Yellow
+        *port_h |=  (0x01 << 4); // Green
+        *port_h &= ~(0x01 << 3); // Blue
+        lcd.setCursor(12, 1);
+        lcd.print("    ");
+        lcd.setCursor(12, 1);
+        lcd.print("ON");
+        lastMotorStepMs = millis();
+      }
+
+      unsigned long currentMotorMs = millis();
+      if (currentMotorMs - lastMotorStepMs >= motorStepIntervalMs) {
+        lastMotorStepMs = currentMotorMs;
+
+        if (requestedMotorState == 1) {
+          if (currentposition < openPosition) {
+            motor.step(1);
+            ++currentposition;
           }
-          laststate = state;
+          if (currentposition == openPosition) {
+            motorstate = 1;
+            lcd.setCursor(10, 1);
+            lcd.print(" ");
+            lcd.setCursor(8, 1);
+            lcd.print("O");
+            String motorMessage = String("Curtains opened At ") + timestamp;
+            U0println(motorMessage.c_str());
+            state1 = 1;
+          }
         }
-        
+        else {
+          if (currentposition > closedPosition) {
+            motor.step(-1);
+            --currentposition;
+          }
+          if (currentposition == closedPosition) {
+            motorstate = 0;
+            lcd.setCursor(8, 1);
+            lcd.print(" ");
+            lcd.setCursor(10, 1);
+            lcd.print("C");
+            String motorMessage = String("Curtains closed At ") + timestamp;
+            U0println(motorMessage.c_str());
+            state1 = 1;
+          }
+        }
+      }
+      break;
+    }
+
+    case 3:
+      if (state != laststate) {
+        U0println("ERROR State");
+        *port_h |=  (0x01 << 6); // Red
+        *port_h &= ~(0x01 << 5); // Yellow
+        *port_h &= ~(0x01 << 4); // Green
+        *port_h &= ~(0x01 << 3); // Blue
+        lastADCreading = millis() - ADCIntervalsMs;
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Error; Press");
+        lcd.setCursor(0, 1);
+        lcd.print("Restart Button");
+        String ERRORtimemessage = String("An Error has occured At ") + timestamp + " Please Fix the sensor and press the restart button. ";
+        U0println(ERRORtimemessage.c_str());
+      }
+      break;
+  }
+  laststate = state;
   //ADC IDLE READING LOGIC
   if (state == 1) {
     unsigned long currentMs = millis();
@@ -232,8 +288,21 @@ void loop() {
       U0putchar(' ');
       U0println(timestamp.c_str());
 
-      if (reading >= 990){state1 = 2;}
-      if (reading == 0 || reading == 1023) {state1 = 3;}
+      if (reading == 0 || reading == 1023) {
+        state1 = 3;
+      }
+      else if (reading >= 200 && reading <= 990) {
+        requestedMotorState = 1;
+        if (currentposition != openPosition) {
+          state1 = 2;
+        }
+      }
+      else {
+        requestedMotorState = 0;
+        if (currentposition != closedPosition) {
+          state1 = 2;
+        }
+      }
     
     }
   }
@@ -264,15 +333,7 @@ void loop() {
       }
       state1 = 1;
     }
-    // OFF Button Logic pin 10 State
-        if ((state == 1||state ==2) && (*pin_b & 0x10) == 0) {
-          String OFFmessage = String("OFF button Pressed ") + "At " + timestamp;
-          U0println(OFFmessage.c_str());
-          *myTCCR1B &= 0xF8;  // Stop Timer1 by clearing its clock-select bits.
-          timer_running = 0;
-          state1 = 0;
-          return;             // End this pass through loop().
-        }
+
   
 }
 void setup_timer_regs()
