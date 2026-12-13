@@ -7,4 +7,4 @@ This project will open or close curtains depending on the light level that is re
 # Images
 The images for this project are in the github
 # Video
-The video for this project should be on canvas
+The video for this project should be on canvas as well as a youtube link should be provided in the report
